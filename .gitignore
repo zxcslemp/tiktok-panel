@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Local credentials, browser profiles, and publishing data.
+/opencode.json
+/.env
+/.env.*
+/data/
+/profiles/
+/media/
+/publish-debug/
+.panel.lock
+*.sqlite3*
+*.log
+*.mp4
+
+# Diagnostics for personal TikTok accounts.
+/tests/probe_*.py
+/tests/check_profile_posts.py
+/tests/read_cookie_hosts.py

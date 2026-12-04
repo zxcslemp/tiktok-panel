@@ -1,0 +1,269 @@
+{% macro session_name(id, username) -%}
+Сессия {{ id }}{% if username %} · @{{ username }}{% endif %}
+{%- endmacro %}
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="panel-token" content="{{ token }}">
+  <title>{{ 'Сессии' if tab == 'accounts' else 'Очередь' }} · TikTok Panel</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/">
+      <span class="brand-icon" aria-hidden="true"><i></i></span>
+      <span>TikTok Panel</span>
+    </a>
+    <nav aria-label="Разделы панели">
+      <a href="/" {% if tab == 'queue' %}aria-current="page"{% endif %}><span class="nav-icon queue-icon" aria-hidden="true"></span>Очередь</a>
+      <a href="/?tab=accounts" {% if tab == 'accounts' %}aria-current="page"{% endif %}><span class="nav-icon account-icon" aria-hidden="true"></span>Сессии</a>
+    </nav>
+    <div class="sidebar-footer"><span aria-hidden="true"></span>Локальная панель</div>
+  </aside>
+  <main>
+    <header class="page-header">
+      <div>
+        {% if tab == 'queue' %}
+        <h1>Очередь</h1>
+        <p>Подготовьте ролики и откройте нужный аккаунт для публикации.</p>
+        {% else %}
+        <h1>Сессии</h1>
+        <p>Каждая сессия открывается в своём профиле Chromium.</p>
+        {% endif %}
+      </div>
+      {% if tab == 'accounts' %}
+      <button class="primary" data-action="/api/accounts" data-refresh>Новая сессия</button>
+      {% elif active %}
+      <button class="primary" data-dialog="add-video">Добавить видео</button>
+      {% else %}
+      <a class="button primary" href="/?tab=accounts">Перейти к сессиям</a>
+      {% endif %}
+    </header>
+    <div class="notification" id="notice" role="status" hidden></div>
+
+    {% if tab == 'queue' %}
+    <form class="filters" method="get" aria-label="Фильтры очереди">
+      <div class="filter-options">
+        <label>Статус
+          <select name="status">
+            <option value="" data-count-label="Все записи">Все записи ({{ total }})</option>
+            {% for key, name in queue_states.items() %}
+            <option value="{{ key }}" data-count-label="{{ name }}" {% if status == key %}selected{% endif %}>{{ name }} ({{ counts[key] }})</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Аккаунт
+          <select name="account">
+            <option value="0">Все аккаунты</option>
+            {% for item in accounts %}
+            <option value="{{ item.id }}" {% if account == item.id %}selected{% endif %}>{{ session_name(item.id, item.username) }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <button class="secondary" type="submit">Применить</button>
+    </form>
+
+    <div class="autopilot" aria-live="polite" data-publication-revision="{{ publication_revision }}">
+      <span class="pill {{ 'connected' if autopilot else 'disconnected' }}" id="autopilot-state">{{ 'Автопилот включён' if autopilot else 'Автопилот выключен' }}</span>
+      <small id="autopilot-note">{{ autopilot_note }}</small>
+      <label class="autopilot-parallelism">Параллельных публикаций
+        <select id="autopilot-parallelism">
+          {% for count in parallelism_options %}
+          <option value="{{ count }}" {% if count == parallelism %}selected{% endif %}>{{ count }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="{{ 'quiet' if autopilot else 'primary' }}" data-action="/api/autopilot"
+              data-autopilot="{{ 'false' if autopilot else 'true' }}" data-refresh>
+        {{ 'Выключить автопилот' if autopilot else 'Включить автопилот' }}
+      </button>
+      <details class="autopilot-log">
+        <summary>Действия автопилота</summary>
+        <ul id="autopilot-history" aria-live="off"></ul>
+      </details>
+    </div>
+
+    {% if items %}
+    <section class="video-list" data-queue-status="{{ status }}" aria-label="Записи очереди">
+      {% for item in items %}
+      <article class="card video-card">
+        <div class="video-frame">
+          <video controls playsinline preload="none" src="/media/{{ item.video_id }}" aria-label="Предпросмотр {{ item.name }}"></video>
+        </div>
+        <div class="video-body">
+          <header class="card-heading">
+            <div>
+              <h2>{{ item.name }}</h2>
+              <p>{{ session_name(item.account_id, item.username) }} <span aria-hidden="true">·</span> {{ item.width }} × {{ item.height }} <span aria-hidden="true">·</span> {{ item.duration | round(1) }} с</p>
+            </div>
+            <span class="pill {{ item.status }}" data-queue-badge>{{ queue_states[item.status] }}</span>
+          </header>
+          <p class="queue-note" data-queue-note {% if not item.note %}hidden{% endif %}>{{ item.note }}</p>
+          <form class="editor" data-api="/api/queue/{{ item.id }}" data-queue-editor data-original-status="{{ item.status }}">
+            <label>Подпись и хештеги
+              <textarea name="caption" rows="2" maxlength="2200" placeholder="Напишите подпись к видео">{{ item.caption }}</textarea>
+            </label>
+            <div class="editor-options">
+              <label>Статус
+                <select name="status" data-post-status>
+                  {% for key, name in queue_states.items() %}
+                  {% if key != 'review' or item.status == 'review' %}
+                  <option value="{{ key }}" {% if item.status == key %}selected{% endif %} {% if key == 'publishing' %}disabled{% endif %}>{{ name }}</option>
+                  {% endif %}
+                  {% endfor %}
+                </select>
+              </label>
+              <label data-post-link {% if item.status != 'published' %}hidden{% endif %}>Ссылка на пост
+                <input type="url" name="post_url" value="{{ item.post_url }}" maxlength="1000" placeholder="https://www.tiktok.com/…">
+              </label>
+            </div>
+            <div class="actions">
+              <button type="button" class="primary" data-action="/api/accounts/{{ item.account_id }}/open" data-upload>Открыть TikTok</button>
+              <button type="button" class="primary" data-action="/api/queue/{{ item.id }}/publish" data-publish-now data-refresh {% if item.status not in ('queued', 'skipped') %}hidden{% endif %}>Опубликовать сейчас</button>
+              <a class="button secondary" href="/media/{{ item.video_id }}?download=true" download>Скачать видео</a>
+              <button type="button" class="secondary" data-copy>Копировать подпись</button>
+              <button type="submit" class="secondary" {% if item.status == 'publishing' %}disabled{% endif %}>Сохранить</button>
+              <button type="button" class="quiet danger" data-action="/api/queue/{{ item.id }}/delete"
+                      data-confirm="Удалить запись «{{ item.name }}» из очереди? Если видео больше нигде не используется, файл тоже будет стёрт."
+                      data-refresh>Удалить</button>
+            </div>
+          </form>
+        </div>
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+    <section class="empty" id="empty-queue" {% if items %}hidden{% endif %}>
+      <div class="empty-mark" aria-hidden="true"><i></i></div>
+      {% if status or account %}
+      <h2>Записей нет</h2>
+      <p>Выберите другой статус или аккаунт.</p>
+      <a class="button secondary" href="/">Сбросить фильтры</a>
+      {% elif active %}
+      <h2>Очередь пуста</h2>
+      <p>Добавьте MP4 и выберите аккаунты. Подпись можно будет отредактировать для каждого.</p>
+      <button class="secondary" data-dialog="add-video">Добавить первое видео</button>
+      {% else %}
+      <h2>Начните с сессии</h2>
+      <p>Создайте сессию TikTok, чтобы добавить видео в очередь.</p>
+      {% endif %}
+    </section>
+    {% else %}
+    {% if accounts %}
+    <section class="account-list" aria-label="Сессии TikTok">
+      {% for item in accounts %}
+      <article class="card account-card">
+        <div class="account-heading">
+          <div class="avatar" aria-hidden="true">
+            {% if item.username %}{{ item.username[0] | upper }}{% else %}<span class="nav-icon account-icon"></span>{% endif %}
+          </div>
+          <div class="account-name">
+            <h2>Сессия {{ item.id }}</h2>
+            {% if item.username %}<p>@{{ item.username }}</p>{% endif %}
+            {% if item.label %}<p>{{ item.label }}</p>{% endif %}
+          </div>
+          {% if item.archived %}<span class="pill skipped">В архиве</span>{% endif %}
+        </div>
+        <div class="account-status">
+          <span class="pill {{ item.session_status }}">{{ session_states[item.session_status] }}</span>
+          {% if item.checked_at and item.session_status not in ['disconnected', 'unchecked'] %}
+          <time data-utc datetime="{{ item.checked_at.replace(' ', 'T') }}Z"></time>
+          {% endif %}
+        </div>
+        {% if item.proxy_server %}
+        <p class="proxy-summary">Прокси <code>{{ item.proxy_server }}</code>{% if item.proxy_authenticated %} с авторизацией{% endif %}</p>
+        {% endif %}
+        <div class="actions">
+          <button class="primary" data-action="/api/accounts/{{ item.id }}/open" data-refresh>{{ 'Открыть TikTok' if item.profile_id else 'Войти в TikTok' }}</button>
+          <button class="secondary" data-action="/api/accounts/{{ item.id }}/open" data-refresh data-engine="playwright">Окно Playwright</button>
+          <button class="secondary" data-dialog="import-cookies" data-account-id="{{ item.id }}" data-session="{{ session_name(item.id, item.username) }}">Импорт cookies</button>
+          {% if item.profile_id %}
+          <button class="secondary" data-action="/api/accounts/{{ item.id }}/check" data-refresh>Проверить вход</button>
+          {% if item.session_status == 'mismatch' %}
+          <button class="secondary" data-action="/api/accounts/{{ item.id }}/check" data-refresh data-accept-username>Подтвердить новое имя</button>
+          {% endif %}
+          {% endif %}
+        </div>
+        <div class="actions account-management">
+          <button class="quiet" data-dialog="account-proxy" data-account-id="{{ item.id }}" data-session="{{ session_name(item.id, item.username) }}" data-proxy-server="{{ item.proxy_server or '' }}" data-proxy-auth="{{ 'true' if item.proxy_authenticated else 'false' }}">{{ 'Изменить прокси' if item.proxy_server else 'Добавить прокси' }}</button>
+          <button class="quiet" data-action="/api/accounts/{{ item.id }}/adopt" data-refresh>Перепривязать профиль</button>
+          <button class="quiet" data-action="/api/accounts/{{ item.id }}/archive" data-archived="{{ 'false' if item.archived else 'true' }}" data-refresh>{{ 'Восстановить из архива' if item.archived else 'Архивировать' }}</button>
+          {% if item.profile_id %}
+          <button class="quiet danger" data-action="/api/accounts/{{ item.id }}/disconnect" data-confirm="Удалить браузерный профиль сессии {{ item.id }} и её данные входа? Записи публикаций сохранятся." data-refresh>Отключить профиль</button>
+          {% endif %}
+          <button class="quiet danger" data-action="/api/accounts/{{ item.id }}/delete"
+                  data-confirm="Полностью удалить аккаунт {{ item.id }}? Исчезнут профиль, вход и все его записи очереди. Действие необратимо."
+                  data-refresh>Удалить аккаунт</button>
+        </div>
+      </article>
+      {% endfor %}
+    </section>
+    {% else %}
+    <section class="empty">
+      <div class="empty-mark" aria-hidden="true"><i></i></div>
+      <h2>Сессий пока нет</h2>
+      <p>Создайте сессию, чтобы войти в TikTok или импортировать cookies.</p>
+    </section>
+    {% endif %}
+    {% endif %}
+  </main>
+
+  <dialog id="add-video" aria-labelledby="video-title">
+    <form data-api="/api/queue" data-format="multipart" data-reload>
+      <div class="dialog-heading"><h2 id="video-title">Добавить видео</h2><button class="quiet close" type="button" data-close aria-label="Закрыть">×</button></div>
+      <label>Файл MP4 <input type="file" name="file" accept=".mp4,video/mp4" required><small>Видео H.264, звук AAC, до 500 МБ.</small></label>
+      <fieldset><legend>Сессии для публикации</legend>
+        {% for item in active %}
+        <label class="checkbox"><input type="checkbox" name="account" value="{{ item.id }}"> {{ session_name(item.id, item.username) }}{% if item.label %}<small>{{ item.label }}</small>{% endif %}</label>
+        {% endfor %}
+      </fieldset>
+      <label>Общая подпись и хештеги <textarea name="caption" rows="3" maxlength="2200"></textarea></label>
+      <p class="form-message" role="status" hidden></p>
+      <div class="actions"><button type="submit" class="primary">В очередь</button><button type="button" class="secondary" data-close>Отмена</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="import-cookies" aria-labelledby="cookies-title">
+    <form data-format="cookies" data-reload>
+      <div class="dialog-heading"><h2 id="cookies-title">Импорт cookies</h2><button class="quiet close" type="button" data-close aria-label="Закрыть">×</button></div>
+      <p>Выберите JSON-файл с cookies своего аккаунта для <strong data-import-session></strong>.</p>
+      <label>Файл cookies <input type="file" name="cookies" accept=".json,.txt,application/json" required><small>JSON (Playwright/autotok) или TXT в формате Netscape.</small></label>
+      <p class="form-message" role="status" hidden></p>
+      <div class="actions"><button type="submit" class="primary">Импортировать</button><button type="button" class="secondary" data-close>Отмена</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="account-proxy" aria-labelledby="proxy-title">
+    <form data-api="" data-reload autocomplete="off">
+      <div class="dialog-heading"><h2 id="proxy-title">Прокси · <span data-proxy-session></span></h2><button class="quiet close" type="button" data-close aria-label="Закрыть">×</button></div>
+      <label>Протокол
+        <select name="protocol">
+          <option value="">Указан в адресе</option>
+          <option value="http">HTTP</option>
+          <option value="https">HTTPS</option>
+          <option value="socks5">SOCKS5</option>
+        </select>
+      </label>
+      <label>Адрес прокси
+        <input name="server" placeholder="http://proxy.example:8080" required maxlength="1800" spellcheck="false">
+        <small>Для адреса без префикса выберите протокол выше.</small>
+      </label>
+      <label>Логин <input name="username" maxlength="256" spellcheck="false"></label>
+      <label>Пароль <input name="password" type="password" maxlength="512" autocomplete="new-password"></label>
+      <label class="checkbox" data-proxy-auth-hint hidden>
+        <input type="checkbox" name="remove_auth" value="true"> Убрать сохранённый логин и пароль
+      </label>
+      <p class="form-message" role="status" hidden></p>
+      <div class="actions">
+        <button type="submit" class="primary">Сохранить</button>
+        <button type="button" class="secondary" data-close>Отмена</button>
+        <button type="button" class="quiet danger" data-action="" data-proxy-clear data-refresh hidden>Убрать прокси</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
